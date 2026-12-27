@@ -4,7 +4,6 @@ import queue
 import threading
 import time
 from fractions import Fraction
-from typing import Optional, Set
 
 import numpy as np
 import sounddevice as sd
@@ -18,6 +17,7 @@ from windows_capture import InternalCaptureControl, WindowsCapture
 logger = logging.getLogger(__name__)
 
 VIDEO_CLOCK_RATE = 90000  # standard RTP video clock
+MAX_VIDEO_FPS = 30
 # TODO: fix type hints and errors
 
 
@@ -28,6 +28,7 @@ class CaptureStreamTrack(MediaStreamTrack):
         self._player = player
         self._queue: asyncio.Queue[Frame | None] = asyncio.Queue()
         self._started = False
+        self._next_frame_at = 0.0
 
     async def recv(self) -> Frame:
         if self.readyState != "live":
@@ -37,7 +38,16 @@ class CaptureStreamTrack(MediaStreamTrack):
             self._player._start(self)
             self._started = True
 
+        if self.kind == "video":
+            # Limit the frame rate so the
+            # last frame before a window goes still is delayed instead of lost.
+            await asyncio.sleep(self._next_frame_at - time.monotonic())
+
         data = await self._queue.get()
+        # Step from the planned time, so late wake-ups don't lower the frame rate
+        self._next_frame_at = max(
+            self._next_frame_at + 1 / MAX_VIDEO_FPS, time.monotonic()
+        )
         if data is None:
             self.stop()
             raise MediaStreamError
@@ -61,8 +71,8 @@ class ScreenCaptureManager:
         self,
         cursor_capture: bool = True,
         draw_border: bool = False,
-        monitor_index: Optional[int] = None,
-        window_name: Optional[str] = None,
+        monitor_index: int | None = None,
+        window_name: str | None = None,
         audio_device: int = 0,
         audio_channels: int = 2,
         audio_samplerate: int = 48000,
@@ -87,7 +97,7 @@ class ScreenCaptureManager:
             rate=audio_samplerate,
             frame_size=int(audio_samplerate * AUDIO_PTIME),
         )
-        self.__audio_stream: Optional[sd.InputStream] = None
+        self.__audio_stream: sd.InputStream | None = None
 
         # ── Tracks ────────────────────────────────────────────────────────
         self.audio: CaptureStreamTrack = CaptureStreamTrack(self, "audio")
@@ -96,16 +106,16 @@ class ScreenCaptureManager:
         # ── Thread management ─────────────────────────────────────────────
         # Lock protects __started and the thread handles
         self.__lock = threading.Lock()
-        self.__started: Set[CaptureStreamTrack] = set()
+        self.__started: set[CaptureStreamTrack] = set()
 
         self.__video_quit = threading.Event()
         self.__audio_quit = threading.Event()
 
-        self.__video_thread: Optional[threading.Thread] = None
-        self.__audio_thread: Optional[threading.Thread] = None
+        self.__video_thread: threading.Thread | None = None
+        self.__audio_thread: threading.Thread | None = None
 
-        self.__start_time: Optional[float] = None
-        self.__video_start_time: Optional[float] = None
+        self.__start_time: float | None = None
+        self.__video_start_time: float | None = None
         self.__video_pts: int = 0
 
     # ── Public entry point (called by CaptureStreamTrack.recv) ───────────────
@@ -137,6 +147,8 @@ class ScreenCaptureManager:
         self.__video_thread.start()
 
     def __video_worker(self, event_loop: asyncio.AbstractEventLoop):
+        last_timespan = None
+
         @self.__window_capture.event
         def on_frame_arrived(
             frame: CaptureFrame, capture_control: InternalCaptureControl
@@ -145,16 +157,27 @@ class ScreenCaptureManager:
                 capture_control.stop()
                 return
 
+            # windows-capture calls this twice per frame for some window widths
+            nonlocal last_timespan
+            if frame.timespan == last_timespan:
+                return
+            last_timespan = frame.timespan
+
             vframe = self.__decode_frame(frame)
             event_loop.call_soon_threadsafe(self.video.push_latest, vframe)
 
         @self.__window_capture.event
         def on_closed():
             self.__log_debug("Window capture closed")
-            # Signal the audio side to stop too
+            # End both tracks; capture only shuts down once both have stopped
             event_loop.call_soon_threadsafe(self.video.push_latest, None)
+            event_loop.call_soon_threadsafe(self.audio._queue.put_nowait, None)
 
-        self.__window_capture.start()  # blocks until capture_control.stop() is called
+        # Don't use start() here: it holds the GIL while waiting for a frame, so a
+        # window that isn't changing would freeze the whole server.
+        control = self.__window_capture.start_free_threaded()
+        self.__video_quit.wait()
+        control.stop()
         self.__log_debug("Video worker exited")
 
     def __decode_frame(self, frame: CaptureFrame) -> VideoFrame:
@@ -166,8 +189,9 @@ class ScreenCaptureManager:
         elapsed = now - self.__video_start_time
         pts = int(elapsed * VIDEO_CLOCK_RATE)
 
-        fbuffer = frame.convert_to_bgr().frame_buffer
-        vframe = VideoFrame.from_ndarray(fbuffer, format="bgr24")
+        # from_ndarray copies the pixels. That is needed: the buffer is only valid
+        # during the capture callback, so don't use from_numpy_buffer here.
+        vframe = VideoFrame.from_ndarray(frame.frame_buffer, format="bgra")
         vframe.pts = pts
         vframe.time_base = Fraction(1, VIDEO_CLOCK_RATE)
         return vframe
