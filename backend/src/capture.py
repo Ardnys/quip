@@ -50,6 +50,11 @@ class CaptureStreamTrack(MediaStreamTrack):
             self._player._stop(self)
             self._player = None
 
+    def push_latest(self, frame):
+        while not self._queue.empty():
+            self._queue.get_nowait()
+        self._queue.put_nowait(frame)
+
 
 class ScreenCaptureManager:
     def __init__(
@@ -136,19 +141,18 @@ class ScreenCaptureManager:
         def on_frame_arrived(
             frame: CaptureFrame, capture_control: InternalCaptureControl
         ):
-            # TODO: throttling
             if self.__video_quit.is_set():
                 capture_control.stop()
                 return
 
             vframe = self.__decode_frame(frame)
-            asyncio.run_coroutine_threadsafe(self.video._queue.put(vframe), event_loop)
+            event_loop.call_soon_threadsafe(self.video.push_latest, vframe)
 
         @self.__window_capture.event
         def on_closed():
             self.__log_debug("Window capture closed")
             # Signal the audio side to stop too
-            asyncio.run_coroutine_threadsafe(self.audio._queue.put(None), event_loop)
+            event_loop.call_soon_threadsafe(self.video.push_latest, None)
 
         self.__window_capture.start()  # blocks until capture_control.stop() is called
         self.__log_debug("Video worker exited")
