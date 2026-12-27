@@ -1,6 +1,8 @@
 import base64
+import ctypes
 import json
 import sys
+import threading
 from io import BytesIO
 from typing import Tuple
 
@@ -8,6 +10,7 @@ import cv2
 import win32con
 import win32gui
 import win32process
+import win32ui
 from PIL import Image
 from windows_capture import Frame, InternalCaptureControl, WindowsCapture
 
@@ -19,6 +22,12 @@ try:
 except ImportError:
     ImageRedactorEngine = None
     REDACT = False
+
+# How long to wait for a window's first frame, in seconds
+CAPTURE_TIMEOUT = 1.0
+
+# PrintWindow flag that includes GPU-rendered content; missing from win32con
+PW_RENDERFULLCONTENT = 2
 
 # Windows that are never useful to capture — same exclusion list OBS uses internally
 _EXCLUDED_CLASSES = {
@@ -81,7 +90,8 @@ def _is_capturable(hwnd: int) -> bool:
     return True
 
 
-def _capture_thumbnail(window_name: str, size: Tuple[int, int]) -> str | None:
+def _capture_frame(window_name: str) -> Image.Image | None:
+    """Grab one frame, or None if the window doesn't deliver one in time."""
     capture = WindowsCapture(
         window_name=window_name,
         draw_border=False,
@@ -90,31 +100,85 @@ def _capture_thumbnail(window_name: str, size: Tuple[int, int]) -> str | None:
     )
 
     img = None
+    done = threading.Event()
 
     @capture.event
     def on_frame_arrived(frame: Frame, capture_control: InternalCaptureControl):
         nonlocal img
+        if done.is_set():
+            return
         buffer = frame.convert_to_bgr().frame_buffer
-        rgb = cv2.cvtColor(buffer, cv2.COLOR_BGR2RGB)
-        img = Image.fromarray(rgb, mode="RGB")
-
+        img = Image.fromarray(cv2.cvtColor(buffer, cv2.COLOR_BGR2RGB))
+        done.set()
         capture_control.stop()
 
     @capture.event
     def on_closed():
-        print("Capture closed")
+        done.set()
 
-    capture.start()
+    control = capture.start_free_threaded()
+    if not done.wait(CAPTURE_TIMEOUT):
+        control.stop()
+    return img
 
-    if img:
-        # Honestly this flag this is a bit dodgy but eh
-        # something as useless as this shouldn't take itself too seriously
-        # when it comes to flags and stuff
-        if REDACT:
-            img = _redact_pii(img)
-        return _thumbnail_from_image(img, size)
 
-    return None
+def _print_window(hwnd: int) -> Image.Image | None:
+    """Ask the window to draw itself. Doesn't work for minimized windows, which
+    only draw a small title bar."""
+    # PrintWindow waits for the window to respond, so a frozen app would block us
+    if ctypes.windll.user32.IsHungAppWindow(hwnd):
+        return None
+
+    left, top, right, bottom = win32gui.GetWindowRect(hwnd)
+    width, height = right - left, bottom - top
+
+    window_dc = win32gui.GetWindowDC(hwnd)
+    source_dc = win32ui.CreateDCFromHandle(window_dc)
+    memory_dc = source_dc.CreateCompatibleDC()
+    bitmap = win32ui.CreateBitmap()
+    try:
+        bitmap.CreateCompatibleBitmap(source_dc, width, height)
+        memory_dc.SelectObject(bitmap)
+        if not ctypes.windll.user32.PrintWindow(
+            hwnd, memory_dc.GetSafeHdc(), PW_RENDERFULLCONTENT
+        ):
+            return None
+        pixels = bitmap.GetBitmapBits(True)
+        return Image.frombuffer("RGB", (width, height), pixels, "raw", "BGRX", 0, 1)
+    finally:
+        memory_dc.DeleteDC()
+        source_dc.DeleteDC()
+        win32gui.ReleaseDC(hwnd, window_dc)
+        if bitmap.GetHandle():
+            win32gui.DeleteObject(bitmap.GetHandle())
+
+
+def _capture_thumbnail(
+    hwnd: int, window_name: str, size: Tuple[int, int]
+) -> str | None:
+    # Windows doesn't draw minimized windows, so there is nothing to capture
+    if win32gui.IsIconic(hwnd):
+        return None
+
+    # One window failing shouldn't lose the whole list
+    img = None
+    for grab in (lambda: _capture_frame(window_name), lambda: _print_window(hwnd)):
+        try:
+            img = grab()
+        except Exception as e:
+            print(f"Thumbnail capture failed: {e}", file=sys.stderr)
+        if img:
+            break
+
+    if img is None:
+        return None
+
+    # Honestly this flag this is a bit dodgy but eh
+    # something as useless as this shouldn't take itself too seriously
+    # when it comes to flags and stuff
+    if REDACT:
+        img = _redact_pii(img)
+    return _thumbnail_from_image(img, size)
 
 
 def _redact_pii(img: Image.Image):
@@ -150,7 +214,7 @@ def get_visible_windows(thumb_width: int = 640, thumb_height: int = 360) -> list
 
         title = win32gui.GetWindowText(hwnd).strip()
         _, pid = win32process.GetWindowThreadProcessId(hwnd)
-        thumbnail = _capture_thumbnail(title, (thumb_width, thumb_height))
+        thumbnail = _capture_thumbnail(hwnd, title, (thumb_width, thumb_height))
 
         results.append(
             {
@@ -169,6 +233,9 @@ def get_visible_windows(thumb_width: int = 640, thumb_height: int = 360) -> list
 # aiohttp context. https://learn.microsoft.com/en-us/windows/win32/api/roapi/nf-roapi-roinitialize
 # I don't think the fix is easily possible so instead I am giving windows-capture its own process.
 if __name__ == "__main__":
+    # Per-monitor DPI aware, so window sizes are in real pixels for PrintWindow
+    ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+
     thumb_w = int(sys.argv[1]) if len(sys.argv) > 1 else 640
     thumb_h = int(sys.argv[2]) if len(sys.argv) > 2 else 360
 
