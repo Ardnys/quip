@@ -5,6 +5,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from src.security import reject_other_websites
 from src.webrtc import get_audio_devices, offer, on_shutdown, visible_windows
 
 ROOT = Path(__file__).parent
@@ -38,7 +39,7 @@ if __name__ == "__main__":
     HOST = "127.0.0.1"
     PORT = 9119
 
-    app = web.Application()
+    app = web.Application(middlewares=[reject_other_websites])
 
     app.on_shutdown.append(on_shutdown)
     app.router.add_get("/api/windows", visible_windows)
