@@ -23,8 +23,10 @@ RELEASE_DIR = DIST / "quip"
 # currently no need to add dynamic stuff to the template
 BAT_TEMPLATE = """@echo off
 echo Starting quip...
-cd /d "%~dp0backend"
 
+rem Use full paths instead of cd, so the caller's shell stays where it was.
+rem Set this before parsing arguments, because shift also changes %~dp0.
+set "BACKEND=%~dp0backend"
 set EXTRAS=
 
 :parse_args
@@ -34,7 +36,7 @@ if "%~1"=="--with-redaction" (
     goto parse_args
 )
 
-uv run %EXTRAS% python main.py
+uv run --project "%BACKEND%" %EXTRAS% python "%BACKEND%\\main.py"
 pause
 """
 
@@ -81,9 +83,14 @@ def build_frontend():
 def build_folder_release(frontend_dist: Path):
     print("\n── Building folder release ────────────────────────────────")
 
-    if RELEASE_DIR.exists():
-        shutil.rmtree(RELEASE_DIR)
-    RELEASE_DIR.mkdir(parents=True)
+    # Empty the folder instead of deleting it: Windows won't delete a folder
+    # that a terminal is open in
+    RELEASE_DIR.mkdir(parents=True, exist_ok=True)
+    for item in RELEASE_DIR.iterdir():
+        if item.is_dir():
+            shutil.rmtree(item)
+        else:
+            item.unlink()
 
     # Copy backend source
     backend_dest = RELEASE_DIR / "backend"
