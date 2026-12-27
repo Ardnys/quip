@@ -1,8 +1,6 @@
 import asyncio
 import json
 import logging
-import sys
-from pathlib import Path
 
 import sounddevice as sd
 from aiohttp import web
@@ -15,14 +13,13 @@ from aiortc import (
 from aiortc.rtcrtpsender import RTCRtpSender
 
 from src.capture import ScreenCaptureManager
+from src.visible_windows import get_visible_windows
 
 logger = logging.getLogger(__name__)
 
 
 STUN_SERVER = "stun:stun.l.google.com:19302"
 AUDIO_SAMPLE_RATE = 48000
-
-VISIBLE_WINDOWS_SCRIPT = Path(__file__).parent / "visible_windows.py"
 
 pcs = set()
 
@@ -145,24 +142,13 @@ async def offer(request):
 
 
 async def visible_windows(request):
-    proc = await asyncio.create_subprocess_exec(
-        sys.executable,
-        str(VISIBLE_WINDOWS_SCRIPT),
-        "640",
-        "360",
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout, stderr = await proc.communicate()
-
-    if proc.returncode != 0:
-        logger.error("visible_windows subprocess failed: %s", stderr.decode())
+    try:
+        windows = await asyncio.to_thread(get_visible_windows)
+    except Exception:
+        logger.exception("Failed to enumerate windows")
         return web.Response(status=500, text="Failed to enumerate windows")
 
-    return web.Response(
-        content_type="application/json",
-        body=b'{"windows":' + stdout + b"}",
-    )
+    return web.json_response({"windows": windows})
 
 
 async def get_audio_devices(request):

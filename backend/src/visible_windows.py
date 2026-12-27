@@ -1,6 +1,5 @@
 import base64
 import ctypes
-import json
 import sys
 import threading
 from io import BytesIO
@@ -200,6 +199,8 @@ def get_visible_windows(thumb_width: int = 640, thumb_height: int = 360) -> list
     """
     Return capturable windows with metadata and a base64 JPEG thumbnail each.
 
+    This takes around a second, so call it with asyncio.to_thread from the server.
+
     Each entry:
         {
             "hwnd":       int,
@@ -230,14 +231,3 @@ def get_visible_windows(thumb_width: int = 640, thumb_height: int = 360) -> list
 
     win32gui.EnumWindows(_enum, None)
     return results
-
-
-# there's a weird WinRT initialization error with calling windows-capture from
-# aiohttp context. https://learn.microsoft.com/en-us/windows/win32/api/roapi/nf-roapi-roinitialize
-# I don't think the fix is easily possible so instead I am giving windows-capture its own process.
-if __name__ == "__main__":
-    thumb_w = int(sys.argv[1]) if len(sys.argv) > 1 else 640
-    thumb_h = int(sys.argv[2]) if len(sys.argv) > 2 else 360
-
-    result = get_visible_windows(thumb_w, thumb_h)
-    json.dump(result, sys.stdout)
