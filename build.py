@@ -43,6 +43,7 @@ README_TEMPLATE = """quip
 
 Requirements:
   - uv (install from https://docs.astral.sh/uv/getting-started/installation/)
+  - npm
   - VB-Cable or similar virtual audio device
 
 To run:
@@ -54,7 +55,12 @@ To run:
 
 def run(cmd, cwd=None):
     print(f"  $ {' '.join(str(c) for c in cmd)}")
-    result = subprocess.run(cmd, cwd=cwd)
+    # On Windows npm is npm.cmd, which subprocess can't find by its bare name
+    executable = shutil.which(cmd[0])
+    if executable is None:
+        print(f"  ✗ '{cmd[0]}' not found on PATH")
+        sys.exit(1)
+    result = subprocess.run([executable, *cmd[1:]], cwd=cwd)
     if result.returncode != 0:
         print(f"  ✗ Command failed with exit code {result.returncode}")
         sys.exit(result.returncode)
