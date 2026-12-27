@@ -1,4 +1,5 @@
 import asyncio
+import ctypes
 import logging
 import queue
 import threading
@@ -15,6 +16,10 @@ from windows_capture import Frame as CaptureFrame
 from windows_capture import InternalCaptureControl, WindowsCapture
 
 logger = logging.getLogger(__name__)
+
+# windows-capture 2.0.1 crashes the process if Windows unloads its COM runtime
+# between two captures. This keeps the runtime loaded until the process exits.
+ctypes.windll.ole32.CoIncrementMTAUsage(ctypes.byref(ctypes.c_void_p()))
 
 VIDEO_CLOCK_RATE = 90000  # standard RTP video clock
 MAX_VIDEO_FPS = 30

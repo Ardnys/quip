@@ -4,7 +4,6 @@ import json
 import sys
 import threading
 from io import BytesIO
-from typing import Tuple
 
 import cv2
 import win32con
@@ -13,6 +12,13 @@ import win32process
 import win32ui
 from PIL import Image
 from windows_capture import Frame, InternalCaptureControl, WindowsCapture
+
+# windows-capture 2.0.1 crashes the process if Windows unloads its COM runtime
+# between two captures. This keeps the runtime loaded until the process exits.
+ctypes.windll.ole32.CoIncrementMTAUsage(ctypes.byref(ctypes.c_void_p()))
+
+# Per-monitor DPI aware, so window sizes are in real pixels for PrintWindow
+ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 
 # optional redaction dependency
 try:
@@ -84,10 +90,7 @@ def _is_capturable(hwnd: int) -> bool:
 
     # Must have non-zero area
     left, top, right, bottom = win32gui.GetWindowRect(hwnd)
-    if (right - left) <= 0 or (bottom - top) <= 0:
-        return False
-
-    return True
+    return not (right - left <= 0 or bottom - top <= 0)
 
 
 def _capture_frame(window_name: str) -> Image.Image | None:
@@ -154,7 +157,7 @@ def _print_window(hwnd: int) -> Image.Image | None:
 
 
 def _capture_thumbnail(
-    hwnd: int, window_name: str, size: Tuple[int, int]
+    hwnd: int, window_name: str, size: tuple[int, int]
 ) -> str | None:
     # Windows doesn't draw minimized windows, so there is nothing to capture
     if win32gui.IsIconic(hwnd):
@@ -185,7 +188,7 @@ def _redact_pii(img: Image.Image):
     return engine.redact(img, (10, 10, 10))
 
 
-def _thumbnail_from_image(img: Image.Image, thumb_size: Tuple[int, int]):
+def _thumbnail_from_image(img: Image.Image, thumb_size: tuple[int, int]):
     img.thumbnail(size=thumb_size, resample=Image.Resampling.LANCZOS)
     buf = BytesIO()
     img.save(buf, format="JPEG", quality=70, optimize=True)
@@ -233,9 +236,6 @@ def get_visible_windows(thumb_width: int = 640, thumb_height: int = 360) -> list
 # aiohttp context. https://learn.microsoft.com/en-us/windows/win32/api/roapi/nf-roapi-roinitialize
 # I don't think the fix is easily possible so instead I am giving windows-capture its own process.
 if __name__ == "__main__":
-    # Per-monitor DPI aware, so window sizes are in real pixels for PrintWindow
-    ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
-
     thumb_w = int(sys.argv[1]) if len(sys.argv) > 1 else 640
     thumb_h = int(sys.argv[2]) if len(sys.argv) > 2 else 360
 
