@@ -19,6 +19,9 @@ from src.capture import ScreenCaptureManager
 logger = logging.getLogger(__name__)
 
 
+STUN_SERVER = "stun:stun.l.google.com:19302"
+AUDIO_SAMPLE_RATE = 48000
+
 VISIBLE_WINDOWS_SCRIPT = Path(__file__).parent / "visible_windows.py"
 
 pcs = set()
@@ -59,6 +62,7 @@ def force_codec(pc, sender, codecs):
     captureCursor: payload.captureCursor,
     drawBorder: payload.drawBorder,
     randomlyFart: payload.randomlyFart,
+    useStun: payload.useStun,
 }
 """
 
@@ -74,13 +78,24 @@ async def offer(request):
     except ValueError as e:
         return web.Response(status=400, text=str(e))
 
+    # Devices differ in how many channels they have, and refuse to open with more
+    audio_device = params["audioDevice"]
+    try:
+        audio_channels = sd.query_devices(audio_device)["max_input_channels"]
+        sd.check_input_settings(
+            device=audio_device,
+            channels=audio_channels,
+            dtype="int16",
+            samplerate=AUDIO_SAMPLE_RATE,
+        )
+    except (ValueError, sd.PortAudioError) as e:
+        return web.Response(status=400, text=f"Can't use this audio device: {e}")
+
     offer = RTCSessionDescription(sdp=params["sdp"], type=params["type"])
 
-    pc = RTCPeerConnection(
-        configuration=RTCConfiguration(
-            iceServers=[RTCIceServer(urls="stun:stun.l.google.com:19302")]
-        )
-    )
+    # An empty list means no STUN; leaving it out would use aiortc's default server
+    ice_servers = [RTCIceServer(urls=STUN_SERVER)] if params.get("useStun") else []
+    pc = RTCPeerConnection(configuration=RTCConfiguration(iceServers=ice_servers))
     pcs.add(pc)
 
     @pc.on("connectionstatechange")
@@ -96,14 +111,14 @@ async def offer(request):
     window_title = params["windowTitle"]
     cursor_capture = params["captureCursor"]  # lol
     draw_border = params["drawBorder"]
-    audio_device = params["audioDevice"]
 
     capture_manager = ScreenCaptureManager(
         window_name=window_title,
         audio_device=audio_device,
         cursor_capture=cursor_capture,
         draw_border=draw_border,
-        audio_channels=16,
+        audio_channels=audio_channels,
+        audio_samplerate=AUDIO_SAMPLE_RATE,
     )
     video = capture_manager.video
     audio = capture_manager.audio
@@ -151,8 +166,9 @@ async def visible_windows(request):
 
 
 async def get_audio_devices(request):
-    devices = sd.query_devices()
-    return web.Response(content_type="application/javascript", text=json.dumps(devices))
+    # Outputs can't be recorded, so only list inputs
+    devices = [d for d in sd.query_devices() if d["max_input_channels"] > 0]
+    return web.json_response(devices)
 
 
 async def on_shutdown(app):

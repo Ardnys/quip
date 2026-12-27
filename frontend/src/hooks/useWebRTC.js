@@ -50,10 +50,13 @@ export function useWebRTC() {
         captureCursor: payload.captureCursor,
         drawBorder: payload.drawBorder,
         randomlyFart: payload.randomlyFart,
+        useStun: payload.useStun,
       }),
     });
-    if (!res.ok)
-      throw new Error(`Offer rejected: ${res.status} ${res.statusText}`);
+    if (!res.ok) {
+      const reason = res.status === 400 ? await res.text() : res.statusText;
+      throw new Error(`Offer rejected: ${reason}`);
+    }
     return res.json();
   }
 

@@ -224,9 +224,11 @@ class ScreenCaptureManager:
             )
         if self.__audio_quit.is_set():
             raise sd.CallbackStop
-        self.__audio_queue.put_nowait(
-            indata[:, :2].copy()
-        )  # not convinced about copy but oh well
+        # Copy, because sounddevice reuses the buffer after this callback
+        samples = indata[:, :2].copy()
+        if samples.shape[1] == 1:
+            samples = np.repeat(samples, 2, axis=1)  # mono to stereo
+        self.__audio_queue.put_nowait(samples)
 
     def __audio_worker(self, event_loop: asyncio.AbstractEventLoop):
         if not self.__audio_stream:
