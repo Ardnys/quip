@@ -8,7 +8,7 @@ import styles from "./ShareScreen.module.css";
 import { useEffect } from "react";
 
 const DEFAULT_OPTIONS = {
-  videoCodec: "AV1",
+  videoCodec: "H264",
   audioCodec: "OPUS",
   captureCursor: true,
   drawBorder: false,

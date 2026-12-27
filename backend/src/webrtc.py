@@ -24,13 +24,26 @@ VISIBLE_WINDOWS_SCRIPT = Path(__file__).parent / "visible_windows.py"
 pcs = set()
 
 
-def force_codec(pc, sender, forced_codec):
-    kind = forced_codec.split("/")[0]
+def find_codecs(kind, name):
+    """Return the capabilities to negotiate for a codec name, ignoring case.
+
+    Raises ValueError if aiortc doesn't support it. Passing an empty list to
+    setCodecPreferences would silently allow every codec instead.
+    """
     codecs = RTCRtpSender.getCapabilities(kind).codecs
+    wanted = f"{kind}/{name}".lower()
+    matches = [codec for codec in codecs if codec.mimeType.lower() == wanted]
+    if not matches:
+        raise ValueError(f"Unsupported {kind} codec: {name}")
+
+    # Keep RTX, which resends lost packets
+    rtx = [codec for codec in codecs if codec.mimeType.lower() == f"{kind}/rtx"]
+    return matches + rtx
+
+
+def force_codec(pc, sender, codecs):
     transceiver = next(t for t in pc.getTransceivers() if t.sender == sender)
-    transceiver.setCodecPreferences(
-        [codec for codec in codecs if codec.mimeType == forced_codec]
-    )
+    transceiver.setCodecPreferences(codecs)
 
 
 """
@@ -55,6 +68,12 @@ async def offer(request):
     params = await request.json()
     print(params)
 
+    try:
+        video_codecs = find_codecs("video", params["videoCodec"])
+        audio_codecs = find_codecs("audio", params["audioCodec"])
+    except ValueError as e:
+        return web.Response(status=400, text=str(e))
+
     offer = RTCSessionDescription(sdp=params["sdp"], type=params["type"])
 
     pc = RTCPeerConnection(
@@ -78,8 +97,6 @@ async def offer(request):
     cursor_capture = params["captureCursor"]  # lol
     draw_border = params["drawBorder"]
     audio_device = params["audioDevice"]
-    video_codec = params["videoCodec"]
-    audio_codec = params["audioCodec"]
 
     capture_manager = ScreenCaptureManager(
         window_name=window_title,
@@ -93,11 +110,11 @@ async def offer(request):
 
     if video:
         video_sender = pc.addTrack(video)
-        force_codec(pc, video_sender, f"video/{video_codec}")
+        force_codec(pc, video_sender, video_codecs)
 
     if audio:
         audio_sender = pc.addTrack(audio)
-        force_codec(pc, audio_sender, f"audio/{audio_codec}")
+        force_codec(pc, audio_sender, audio_codecs)
 
     await pc.setRemoteDescription(offer)
 

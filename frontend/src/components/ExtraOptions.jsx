@@ -1,6 +1,7 @@
 import styles from "./ExtraOptions.module.css";
 
-const VIDEO_CODECS = ["AV1", "VP9", "VP8", "H264"];
+// Only codecs that aiortc supports; the backend rejects anything else
+const VIDEO_CODECS = ["H264", "VP8"];
 const AUDIO_CODECS = ["OPUS", "PCMU", "PCMA"];
 
 function Select({ id, value, onChange, options }) {
