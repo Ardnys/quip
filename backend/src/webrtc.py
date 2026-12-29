@@ -13,13 +13,17 @@ from aiortc import (
 from aiortc.rtcrtpsender import RTCRtpSender
 
 from src.capture import ScreenCaptureManager
-from src.visible_windows import get_visible_windows, is_capturable
+from src.platforms.base import WindowSystem
+from src.visible_windows import get_visible_windows
 
 logger = logging.getLogger(__name__)
 
 
 STUN_SERVER = "stun:stun.l.google.com:19302"
 AUDIO_SAMPLE_RATE = 48000
+
+# Set in main.py at startup
+WINDOW_SYSTEM = web.AppKey("window_system", WindowSystem)
 
 pcs = set()
 
@@ -74,7 +78,7 @@ async def offer(request):
         return web.Response(status=400, text=str(e))
 
     hwnd = params["hwnd"]
-    if not is_capturable(hwnd):
+    if not request.app[WINDOW_SYSTEM].is_capturable(hwnd):
         return web.Response(status=400, text="That window isn't available any more")
 
     # Devices differ in how many channels they have, and refuse to open with more
@@ -143,7 +147,9 @@ async def offer(request):
 
 async def visible_windows(request):
     try:
-        windows = await asyncio.to_thread(get_visible_windows)
+        windows = await asyncio.to_thread(
+            get_visible_windows, request.app[WINDOW_SYSTEM]
+        )
     except Exception:
         logger.exception("Failed to enumerate windows")
         return web.Response(status=500, text="Failed to enumerate windows")

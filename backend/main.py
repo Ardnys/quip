@@ -5,8 +5,15 @@ from pathlib import Path
 
 from aiohttp import web
 
+from src.platforms import get_window_system
 from src.security import reject_other_websites
-from src.webrtc import get_audio_devices, offer, on_shutdown, visible_windows
+from src.webrtc import (
+    WINDOW_SYSTEM,
+    get_audio_devices,
+    offer,
+    on_shutdown,
+    visible_windows,
+)
 
 ROOT = Path(__file__).parent
 
@@ -40,6 +47,9 @@ if __name__ == "__main__":
     PORT = 9119
 
     app = web.Application(middlewares=[reject_other_websites])
+
+    # Do this before any capture: on Windows it also sets up COM and DPI awareness
+    app[WINDOW_SYSTEM] = get_window_system()
 
     app.on_shutdown.append(on_shutdown)
     app.router.add_get("/api/windows", visible_windows)

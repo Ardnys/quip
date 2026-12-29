@@ -8,7 +8,8 @@ Python/aiohttp backend for quip. Captures a target application window and its au
 
 - **`src/capture.py`** — `ScreenCaptureManager`: manages the video capture thread, audio input stream, and feeds encoded frames into the aiortc pipeline.
 - **`src/webrtc.py`** — aiohttp route handlers for `/api/offer`, `/api/windows`, `/api/audio_devices`, and static file serving.
-- **`src/visible_windows.py`** — enumerates capturable windows and captures their thumbnails. The server runs it in a worker thread (`asyncio.to_thread`) so it doesn't block the event loop.
+- **`src/platforms/`** — the code that differs per operating system: listing windows, checking them and taking a picture of one. `get_window_system()` picks the platform; only Windows is supported so far.
+- **`src/visible_windows.py`** — builds the window list with a thumbnail for each, using the platform code. The server runs it in a worker thread (`asyncio.to_thread`) so it doesn't block the event loop.
 
 ## Development
 
