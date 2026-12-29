@@ -36,7 +36,7 @@ if "%~1"=="--with-redaction" (
     goto parse_args
 )
 
-uv run --project "%BACKEND%" %EXTRAS% python "%BACKEND%\\main.py"
+uv run --no-dev --project "%BACKEND%" %EXTRAS% python "%BACKEND%\\main.py"
 pause
 """
 
