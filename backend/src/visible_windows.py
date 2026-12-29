@@ -59,7 +59,7 @@ if ImageRedactorEngine is not None:
     engine = ImageRedactorEngine()
 
 
-def _is_capturable(hwnd: int) -> bool:
+def is_capturable(hwnd: int) -> bool:
     """Mirrors OBS's window filter logic."""
     if not win32gui.IsWindowVisible(hwnd):
         return False
@@ -92,10 +92,10 @@ def _is_capturable(hwnd: int) -> bool:
     return not (right - left <= 0 or bottom - top <= 0)
 
 
-def _capture_frame(window_name: str) -> Image.Image | None:
+def _capture_frame(hwnd: int) -> Image.Image | None:
     """Grab one frame, or None if the window doesn't deliver one in time."""
     capture = WindowsCapture(
-        window_name=window_name,
+        window_hwnd=hwnd,
         draw_border=False,
         cursor_capture=False,
         dirty_region=False,
@@ -155,18 +155,16 @@ def _print_window(hwnd: int) -> Image.Image | None:
             win32gui.DeleteObject(bitmap.GetHandle())
 
 
-def _capture_thumbnail(
-    hwnd: int, window_name: str, size: tuple[int, int]
-) -> str | None:
+def _capture_thumbnail(hwnd: int, size: tuple[int, int]) -> str | None:
     # Windows doesn't draw minimized windows, so there is nothing to capture
     if win32gui.IsIconic(hwnd):
         return None
 
     # One window failing shouldn't lose the whole list
     img = None
-    for grab in (lambda: _capture_frame(window_name), lambda: _print_window(hwnd)):
+    for grab in (_capture_frame, _print_window):
         try:
-            img = grab()
+            img = grab(hwnd)
         except Exception as e:
             print(f"Thumbnail capture failed: {e}", file=sys.stderr)
         if img:
@@ -213,12 +211,12 @@ def get_visible_windows(thumb_width: int = 640, thumb_height: int = 360) -> list
     results = []
 
     def _enum(hwnd, _):
-        if not _is_capturable(hwnd):
+        if not is_capturable(hwnd):
             return
 
         title = win32gui.GetWindowText(hwnd).strip()
         _, pid = win32process.GetWindowThreadProcessId(hwnd)
-        thumbnail = _capture_thumbnail(hwnd, title, (thumb_width, thumb_height))
+        thumbnail = _capture_thumbnail(hwnd, (thumb_width, thumb_height))
 
         results.append(
             {

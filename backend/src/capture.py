@@ -77,7 +77,7 @@ class ScreenCaptureManager:
         cursor_capture: bool = True,
         draw_border: bool = False,
         monitor_index: int | None = None,
-        window_name: str | None = None,
+        window_hwnd: int | None = None,
         audio_device: int = 0,
         audio_channels: int = 2,
         audio_samplerate: int = 48000,
@@ -87,7 +87,7 @@ class ScreenCaptureManager:
             cursor_capture=cursor_capture,
             draw_border=draw_border,
             monitor_index=monitor_index,
-            window_name=window_name,
+            window_hwnd=window_hwnd,
         )
 
         # ── Audio config ───────────────────────────────────────────────────

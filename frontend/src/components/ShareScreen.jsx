@@ -70,7 +70,6 @@ export default function ShareScreen({ onBack }) {
     setView("streaming");
     await start({
       hwnd: selectedHwnd,
-      windowTitle: selectedWindowTitle,
       audioDevice: selectedAudioDevice,
       ...options,
     });

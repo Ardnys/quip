@@ -29,4 +29,4 @@ The frontend dev server (Vite) must also be running separately. See the [fronten
 
 ## Contributing
 
-Contributions are welcome. Known rough edges worth tackling: **video/audio sync**, **occasional audio buffering**, **hard-coded virtual audio device channels**, **dodgy implementation of REDACT flag**, and **hwnd-based window targeting** (currently title-based).
+Contributions are welcome. Please create an issue first.

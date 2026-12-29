@@ -41,9 +41,7 @@ export function useWebRTC() {
       body: JSON.stringify({
         sdp: pc.localDescription.sdp,
         type: pc.localDescription.type,
-        // window identity — backend accepts hwnd; title kept for fallback
         hwnd: payload.hwnd,
-        windowTitle: payload.windowTitle,
         audioDevice: payload.audioDevice,
         videoCodec: payload.videoCodec,
         audioCodec: payload.audioCodec,

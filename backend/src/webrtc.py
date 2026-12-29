@@ -13,7 +13,7 @@ from aiortc import (
 from aiortc.rtcrtpsender import RTCRtpSender
 
 from src.capture import ScreenCaptureManager
-from src.visible_windows import get_visible_windows
+from src.visible_windows import get_visible_windows, is_capturable
 
 logger = logging.getLogger(__name__)
 
@@ -50,9 +50,7 @@ def force_codec(pc, sender, codecs):
 {
     sdp: pc.localDescription.sdp,
     type: pc.localDescription.type,
-    // window identity — backend WILL EVENTUALLY hwnd; but for now title
     hwnd: payload.hwnd,
-    windowTitle: payload.windowTitle,
     audioDevice: payload.audioDevice,
     videoCodec: payload.videoCodec,
     audioCodec: payload.audioCodec,
@@ -74,6 +72,10 @@ async def offer(request):
         audio_codecs = find_codecs("audio", params["audioCodec"])
     except ValueError as e:
         return web.Response(status=400, text=str(e))
+
+    hwnd = params["hwnd"]
+    if not is_capturable(hwnd):
+        return web.Response(status=400, text="That window isn't available any more")
 
     # Devices differ in how many channels they have, and refuse to open with more
     audio_device = params["audioDevice"]
@@ -104,13 +106,11 @@ async def offer(request):
             pcs.discard(pc)
 
     # init window capture
-    _hwnd = params["hwnd"]  # TODO: use this when windows_capture is updated
-    window_title = params["windowTitle"]
     cursor_capture = params["captureCursor"]  # lol
     draw_border = params["drawBorder"]
 
     capture_manager = ScreenCaptureManager(
-        window_name=window_title,
+        window_hwnd=hwnd,
         audio_device=audio_device,
         cursor_capture=cursor_capture,
         draw_border=draw_border,
