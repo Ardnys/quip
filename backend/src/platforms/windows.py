@@ -48,8 +48,8 @@ _EXCLUDED_TITLE_PREFIXES = (
 )
 
 
-def _capture_frame(hwnd: int) -> Image.Image | None:
-    """Grab one frame, or None if the window doesn't deliver one in time."""
+def _capture_frame(hwnd: int) -> Image.Image:
+    """Grab one frame. Raises if the window doesn't deliver one in time."""
     capture = WindowsCapture(
         window_hwnd=hwnd,
         draw_border=False,
@@ -77,15 +77,17 @@ def _capture_frame(hwnd: int) -> Image.Image | None:
     control = capture.start_free_threaded()
     if not done.wait(CAPTURE_TIMEOUT):
         control.stop()
+    if img is None:
+        raise RuntimeError("windows-capture didn't deliver a frame")
     return img
 
 
-def _print_window(hwnd: int) -> Image.Image | None:
-    """Ask the window to draw itself. Doesn't work for minimized windows, which
-    only draw a small title bar."""
+def _print_window(hwnd: int) -> Image.Image:
+    """Ask the window to draw itself. Raises if it can't. Doesn't work for
+    minimized windows, which only draw a small title bar."""
     # PrintWindow waits for the window to respond, so a frozen app would block us
     if ctypes.windll.user32.IsHungAppWindow(hwnd):
-        return None
+        raise RuntimeError("The window isn't responding")
 
     left, top, right, bottom = win32gui.GetWindowRect(hwnd)
     width, height = right - left, bottom - top
@@ -100,7 +102,7 @@ def _print_window(hwnd: int) -> Image.Image | None:
         if not ctypes.windll.user32.PrintWindow(
             hwnd, memory_dc.GetSafeHdc(), PW_RENDERFULLCONTENT
         ):
-            return None
+            raise RuntimeError("PrintWindow failed")
         pixels = bitmap.GetBitmapBits(True)
         return Image.frombuffer("RGB", (width, height), pixels, "raw", "BGRX", 0, 1)
     finally:
@@ -164,14 +166,12 @@ class WindowsWindowSystem:
         if win32gui.IsIconic(window_id):
             return None
 
-        for grab in (_capture_frame, _print_window):
-            try:
-                img = grab(window_id)
-            except Exception:
-                logger.warning(
-                    "%s failed for window %s", grab.__name__, window_id, exc_info=True
-                )
-                continue
-            if img:
-                return img
-        return None
+        try:
+            return _capture_frame(window_id)
+        except Exception:
+            logger.warning(
+                "windows-capture failed for window %s, falling back to PrintWindow",
+                window_id,
+                exc_info=True,
+            )
+        return _print_window(window_id)

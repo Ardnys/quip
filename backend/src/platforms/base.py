@@ -20,5 +20,6 @@ class WindowSystem(Protocol):
         ...
 
     def grab(self, window_id: int) -> Image.Image | None:
-        """Return a picture of the window, or None if there is nothing to capture."""
+        """Return a picture of the window, or None if there is nothing to capture,
+        such as when it's minimized. Raises if capturing fails."""
         ...
